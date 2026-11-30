@@ -32,7 +32,9 @@ class CampaignsReport(Report):
         group_by (list, optional): Group by columns. Defaults to ["campaign"].
     """
 
-    def __init__(self, start_date: str, end_date: str, group_by: list = ["campaign"]):
+    def __init__(self, start_date: str, end_date: str, group_by: list = None):
+        if group_by is None:
+            group_by = ["campaign"]
         self.start_date = start_date
         self.end_date = end_date
         self.report_type_id = "spCampaigns"
@@ -107,7 +109,9 @@ class TargetingReport(Report):
         group_by (list, optional): Group by columns. Defaults to ["targeting"].
     """
 
-    def __init__(self, start_date: str, end_date: str, group_by: list = ["targeting"]):
+    def __init__(self, start_date: str, end_date: str, group_by: list = None):
+        if group_by is None:
+            group_by = ["targeting"]
         self.start_date = start_date
         self.end_date = end_date
         self.report_type_id = "spTargeting"
@@ -186,7 +190,9 @@ class SearchTermReport(Report):
         group_by (list, optional): Group by columns. Defaults to ["searchTerm"].
     """
 
-    def __init__(self, start_date: str, end_date: str, group_by: list = ["searchTerm"]):
+    def __init__(self, start_date: str, end_date: str, group_by: list = None):
+        if group_by is None:
+            group_by = ["searchTerm"]
         self.start_date = start_date
         self.end_date = end_date
         self.report_type_id = "spSearchTerm"
@@ -251,7 +257,7 @@ class SearchTermReport(Report):
         ]
 
 
-class AdvertisedProductReports(Report):
+class AdvertisedProductReport(Report):
     """
     This class contains a basic configuration for the advertised product report.
     It can be used to create a report via the AmazonAdvertisingApi.create_report() method.
@@ -265,7 +271,9 @@ class AdvertisedProductReports(Report):
         group_by (list, optional): Group by columns. Defaults to ["advertiser"].
     """
 
-    def __init__(self, start_date: str, end_date: str, group_by: list = ["advertiser"]):
+    def __init__(self, start_date: str, end_date: str, group_by: list = None):
+        if group_by is None:
+            group_by = ["advertiser"]
         self.start_date = start_date
         self.end_date = end_date
         self.report_type_id = "spAdvertisedProduct"
@@ -340,7 +348,9 @@ class PurchasedProductReport(Report):
         group_by (list, optional): Group by columns. Defaults to ["asin"].
     """
 
-    def __init__(self, start_date: str, end_date: str, group_by: list = ["asin"]):
+    def __init__(self, start_date: str, end_date: str, group_by: list = None):
+        if group_by is None:
+            group_by = ["asin"]
         self.start_date = start_date
         self.end_date = end_date
         self.report_type_id = "spPurchasedProduct"

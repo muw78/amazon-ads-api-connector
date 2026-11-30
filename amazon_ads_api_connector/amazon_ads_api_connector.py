@@ -1,8 +1,17 @@
 import json
 import gzip
-import requests
+
 from time import sleep
-from .report_types import Report
+from typing import Literal
+
+import httpx
+
+from .amazon_reports import Report
+from .amazon_regions import Region
+
+
+StateValue = Literal["ENABLED", "PAUSED", "ARCHIVED"]
+MatchTypeValue = Literal["BROAD", "EXACT", "OTHER", "PHRASE"]
 
 
 class AmazonAdsAPIConnector:
@@ -15,12 +24,16 @@ class AmazonAdsAPIConnector:
     def __init__(
         self,
         creds: dict,
+        region: Region,
     ) -> None:
         """
         Args:
             creds (dict): A dictionary containing the credentials for the API including the client_id, client_secret, refresh_token and profile_id.
+            region (Region): The region of your Amazon account. Possible values are Region.NA, Region.EU and Region.FE.
         """
         self.creds = creds
+        self.base_url = region.value["url"]
+        self.authorization_url = region.value["authorization_url"]
         self.refresh_access_token()
 
     def refresh_access_token(
@@ -32,16 +45,15 @@ class AmazonAdsAPIConnector:
         Returns:
             dict: The response from the API.
         """
-        url = "https://api.amazon.co.uk/auth/o2/token"
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
-        payload = f"grant_type=refresh_token&refresh_token={self.creds['refresh_token']}&client_id={self.creds['client_id']}&client_secret={self.creds['client_secret']}"
-        response = requests.request(
-            "POST",
-            url,
-            headers=headers,
-            data=payload,
-        )
-        result = json.loads(response.text)
+        payload = {
+            "grant_type": "refresh_token",
+            "refresh_token": self.creds["refresh_token"],
+            "client_id": self.creds["client_id"],
+            "client_secret": self.creds["client_secret"],
+        }
+        response = httpx.post(self.authorization_url, data=payload)
+        response.raise_for_status()
+        result = response.json()
         self.creds["access_token"] = result["access_token"]
         self.creds["refresh_token"] = result["refresh_token"]
         return result
@@ -67,6 +79,10 @@ class AmazonAdsAPIConnector:
             "Content-Type": content_type,
         }
 
+    @staticmethod
+    def _to_list(val: list | str | dict) -> list:
+        return [val] if isinstance(val, (str, dict)) else val
+
     def _request_api(
         self,
         method: str,
@@ -86,23 +102,23 @@ class AmazonAdsAPIConnector:
         Returns:
             dict | list: The response from the API.
         """
-        response = requests.request(
+        response = httpx.request(
             method,
             url,
             headers=headers,
-            data=json.dumps(payload),
+            json=payload,
         )
         if response.status_code == 401:
             self.refresh_access_token()
             headers = self._get_headers(headers["Content-Type"])
-            response = requests.request(
+            response = httpx.request(
                 method,
                 url,
                 headers=headers,
-                data=json.dumps(payload),
+                json=payload,
             )
         if response.status_code in [200, 207]:
-            return json.loads(response.text)
+            return response.json()
         else:
             raise Exception(response.text)
 
@@ -141,17 +157,15 @@ class AmazonAdsAPIConnector:
                     payload["nextToken"] = response["nextToken"]
                 else:
                     break
+            else:
+                break
         return results
 
     def list_campaigns(
         self,
-        states: list[str] = [
-            "ENABLED",
-            "PAUSED",
-            "ARCHIVED",
-        ],
+        states: list[StateValue] = ["ENABLED", "PAUSED", "ARCHIVED"],
         include_extended_data_fields: bool = False,
-        name_contains: list = [""],
+        name_contains: list | str = [""],
     ) -> list:
         """
         Method to list campaigns.
@@ -159,12 +173,14 @@ class AmazonAdsAPIConnector:
         Args:
             states (list, optional): The states of the campaigns to be listed. Defaults to ["ENABLED", "PAUSED", "ARCHIVED"].
             include_extended_data_fields (bool, optional): Whether to include extended data fields. Defaults to False.
-            name_contains (list, optional): The strings the campaign names should contain. Defaults to [""].
+            name_contains (list | str, optional): The strings the campaign names should contain. Defaults to [""].
 
         Returns:
             list: The list of campaigns.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/campaigns/list"
+        name_contains = self._to_list(name_contains)
+
+        url = f"{self.base_url}/sp/campaigns/list"
         payload = {
             "includeExtendedDataFields": include_extended_data_fields,
             "stateFilter": {"include": states},
@@ -178,74 +194,78 @@ class AmazonAdsAPIConnector:
 
     def create_campaigns(
         self,
-        campaigns: list,
+        campaigns: list | dict,
     ) -> dict:
         """
         Method to create campaigns.
 
         Args:
-            campaigns (list): The campaigns to be created.
+            campaigns (list | dict): The campaigns to be created.
             For more information on the structure of the campaigns, see
             https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Campaigns/operation/CreateSponsoredProductsCampaigns
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/campaigns"
+        campaigns = self._to_list(campaigns)
+
+        url = f"{self.base_url}/sp/campaigns"
         payload = {
             "campaigns": campaigns,
         }
         headers = self._get_headers("application/vnd.spCampaign.v3+json")
-        response = self._request_api(
+        return self._request_api(
             "POST",
             url,
             headers,
             payload,
         )
-        return response
 
     def update_campaigns(
         self,
-        campaigns: list,
+        campaigns: list | dict,
     ) -> dict:
         """
         Method to update campaigns.
 
         Args:
-            campaigns (list): The campaigns to be updated.
+            campaigns (list | dict): The campaigns to be updated.
             For more information on the structure of the campaigns, see
             https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Campaigns/operation/UpdateSponsoredProductsCampaigns
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/campaigns"
+        campaigns = self._to_list(campaigns)
+
+        url = f"{self.base_url}/sp/campaigns"
         payload = {
             "campaigns": campaigns,
         }
         headers = self._get_headers("application/vnd.spCampaign.v3+json")
-        response = self._request_api(
+        return self._request_api(
             "PUT",
             url,
             headers,
             payload,
         )
-        return response
 
     def delete_campaigns(
         self,
-        campaign_ids: list,
+        campaign_ids: list | str,
     ) -> dict:
         """
         Method to delete campaigns.
 
         Args:
-            campaign_ids (list): The ids of the campaigns to be deleted.
+            campaign_ids (list | str): The ids of the campaigns to be deleted.
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/campaigns/delete"
+        campaign_ids = self._to_list(campaign_ids)
+
+        url = f"{self.base_url}/sp/campaigns/delete"
         payload = {
             "campaignIdFilter": {
                 "include": campaign_ids,
@@ -261,28 +281,27 @@ class AmazonAdsAPIConnector:
 
     def list_ad_groups(
         self,
-        campaign_ids: list = [],
-        states: list[str] = [
-            "ENABLED",
-            "PAUSED",
-            "ARCHIVED",
-        ],
+        campaign_ids: list | str = [],
+        states: list[StateValue] = ["ENABLED", "PAUSED", "ARCHIVED"],
         include_extended_data_fields: bool = False,
-        name_contains: list = [""],
+        name_contains: list | str = [""],
     ) -> list:
         """
         Method to list ad groups.
 
         Args:
-            campaign_ids (list, optional): The ids of the campaigns the ad groups belong to. Defaults to [].
+            campaign_ids (list | str, optional): The ids of the campaigns the ad groups belong to. Defaults to [].
             states (list, optional): The states of the ad groups to be listed. Defaults to ["ENABLED", "PAUSED", "ARCHIVED"].
             include_extended_data_fields (bool, optional): Whether to include extended data fields. Defaults to False.
-            name_contains (list, optional): The strings the ad group names should contain. Defaults to [""].
+            name_contains (list | str, optional): The strings the ad group names should contain. Defaults to [""].
 
         Returns:
             list: The list of ad groups.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/adGroups/list"
+        campaign_ids = self._to_list(campaign_ids)
+        name_contains = self._to_list(name_contains)
+
+        url = f"{self.base_url}/sp/adGroups/list"
         payload = {
             "campaignIdFilter": {"include": campaign_ids},
             "stateFilter": {"include": states},
@@ -297,20 +316,22 @@ class AmazonAdsAPIConnector:
 
     def create_ad_groups(
         self,
-        ad_groups: list,
+        ad_groups: list | dict,
     ) -> dict:
         """
         Method to create ad groups.
 
         Args:
-            ad_groups (list): The ad groups to be created.
+            ad_groups (list | dict): The ad groups to be created.
             For more information on the structure of the ad groups, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/AdGroups/operation/CreateSponsoredProductsAdGroups
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Ad-groups/operation/CreateSponsoredProductsAdGroups
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/adGroups"
+        ad_groups = self._to_list(ad_groups)
+
+        url = f"{self.base_url}/sp/adGroups"
         payload = {
             "adGroups": ad_groups,
         }
@@ -324,20 +345,22 @@ class AmazonAdsAPIConnector:
 
     def update_ad_groups(
         self,
-        ad_groups: list,
+        ad_groups: list | dict,
     ) -> dict:
         """
         Method to update ad groups.
 
         Args:
-            ad_groups (list): The ad groups to be updated.
+            ad_groups (list | dict): The ad groups to be updated.
             For more information on the structure of the ad groups, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/AdGroups/operation/UpdateSponsoredProductsAdGroups
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Ad-groups/operation/UpdateSponsoredProductsAdGroups
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/adGroups"
+        ad_groups = self._to_list(ad_groups)
+
+        url = f"{self.base_url}/sp/adGroups"
         payload = {
             "adGroups": ad_groups,
         }
@@ -351,18 +374,20 @@ class AmazonAdsAPIConnector:
 
     def delete_ad_groups(
         self,
-        ad_group_ids: list,
+        ad_group_ids: list | str,
     ) -> dict:
         """
         Method to delete ad groups.
 
         Args:
-            ad_group_ids (list): The ids of the ad groups to be deleted.
+            ad_group_ids (list | str): The ids of the ad groups to be deleted.
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/adGroups/delete"
+        ad_group_ids = self._to_list(ad_group_ids)
+
+        url = f"{self.base_url}/sp/adGroups/delete"
         payload = {
             "adGroupIdFilter": {
                 "include": ad_group_ids,
@@ -378,25 +403,27 @@ class AmazonAdsAPIConnector:
 
     def list_product_ads(
         self,
-        campaign_ids: list = [],
-        ad_group_ids: list = [],
-        states: list = [
-            "ENABLED",
-            "PAUSED",
-            "ARCHIVED",
-        ],
-        include_extended_data_fields=False,
+        campaign_ids: list | str = [],
+        ad_group_ids: list | str = [],
+        states: list[StateValue] = ["ENABLED", "PAUSED", "ARCHIVED"],
+        include_extended_data_fields: bool = False,
     ) -> list:
         """
         Method to list product ads.
 
         Args:
-            campaign_ids (list, optional): The ids of the campaigns the product ads belong to. Defaults to [].
-            ad_group_ids (list, optional): The ids of the ad groups the product ads belong to. Defaults to [].
+            campaign_ids (list | str, optional): The ids of the campaigns the product ads belong to. Defaults to [].
+            ad_group_ids (list | str, optional): The ids of the ad groups the product ads belong to. Defaults to [].
             states (list, optional): The states of the product ads to be listed. Defaults to ["ENABLED", "PAUSED", "ARCHIVED"].
             include_extended_data_fields (bool, optional): Whether to include extended data fields. Defaults to False.
+
+        Returns:
+            list: The list of product ads.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/productAds/list"
+        campaign_ids = self._to_list(campaign_ids)
+        ad_group_ids = self._to_list(ad_group_ids)
+
+        url = f"{self.base_url}/sp/productAds/list"
         payload = {
             "campaignIdFilter": {"include": campaign_ids},
             "adGroupIdFilter": {"include": ad_group_ids},
@@ -408,20 +435,22 @@ class AmazonAdsAPIConnector:
 
     def create_product_ads(
         self,
-        product_ads: list,
+        product_ads: list | dict,
     ) -> dict:
         """
         Method to create product ads.
 
         Args:
-            product_ads (list): The product ads to be created.
+            product_ads (list | dict): The product ads to be created.
             For more information on the structure of the product ads, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/ProductAds/operation/CreateSponsoredProductsProductAds
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Product-ads/operation/CreateSponsoredProductsProductAds
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/productAds"
+        product_ads = self._to_list(product_ads)
+
+        url = f"{self.base_url}/sp/productAds"
         payload = {
             "productAds": product_ads,
         }
@@ -435,20 +464,22 @@ class AmazonAdsAPIConnector:
 
     def update_product_ads(
         self,
-        product_ads: list,
+        product_ads: list | dict,
     ) -> dict:
         """
         Method to update product ads.
 
         Args:
-            product_ads (list): The product ads to be updated.
+            product_ads (list | dict): The product ads to be updated.
             For more information on the structure of the product ads, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/ProductAds/operation/UpdateSponsoredProductsProductAds
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Product-ads/operation/UpdateSponsoredProductsProductAds
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/productAds"
+        product_ads = self._to_list(product_ads)
+
+        url = f"{self.base_url}/sp/productAds"
         payload = {
             "productAds": product_ads,
         }
@@ -462,18 +493,20 @@ class AmazonAdsAPIConnector:
 
     def delete_product_ads(
         self,
-        product_ad_ids: list,
+        product_ad_ids: list | str,
     ) -> dict:
         """
         Method to delete product ads.
 
         Args:
-            product_ad_ids (list): The ids of the product ads to be deleted.
+            product_ad_ids (list | str): The ids of the product ads to be deleted.
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/productAds/delete"
+        product_ad_ids = self._to_list(product_ad_ids)
+
+        url = f"{self.base_url}/sp/productAds/delete"
         payload = {
             "adIdFilter": {
                 "include": product_ad_ids,
@@ -489,30 +522,29 @@ class AmazonAdsAPIConnector:
 
     def list_keywords(
         self,
-        campaign_ids: list = [],
-        ad_group_ids: list = [],
-        states=[
-            "ENABLED",
-            "PAUSED",
-            "ARCHIVED",
-        ],
-        match_types=["BROAD", "EXACT", "PHRASE"],
-        include_extended_data_fields=False,
+        campaign_ids: list | str = [],
+        ad_group_ids: list | str = [],
+        states: list[StateValue] = ["ENABLED", "PAUSED", "ARCHIVED"],
+        match_types: list[MatchTypeValue] = ["BROAD", "EXACT", "OTHER", "PHRASE"],
+        include_extended_data_fields: bool = False,
     ) -> list:
         """
         Method to list keywords.
 
         Args:
-            campaign_ids (list, optional): The ids of the campaigns the keywords belong to. Defaults to [].
-            ad_group_ids (list, optional): The ids of the ad groups the keywords belong to. Defaults to [].
+            campaign_ids (list | str, optional): The ids of the campaigns the keywords belong to. Defaults to [].
+            ad_group_ids (list | str, optional): The ids of the ad groups the keywords belong to. Defaults to [].
             states (list, optional): The states of the keywords to be listed. Defaults to ["ENABLED", "PAUSED", "ARCHIVED"].
-            match_types (list, optional): The match types of the keywords to be listed. Defaults to ["BROAD", "EXACT", "PHRASE"].
+            match_types (list, optional): The match types of the keywords to be listed. Defaults to ["BROAD", "EXACT", "OTHER", "PHRASE"].
             include_extended_data_fields (bool, optional): Whether to include extended data fields. Defaults to False.
 
         Returns:
             list: The list of keywords.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/keywords/list"
+        campaign_ids = self._to_list(campaign_ids)
+        ad_group_ids = self._to_list(ad_group_ids)
+
+        url = f"{self.base_url}/sp/keywords/list"
         payload = {
             "campaignIdFilter": {"include": campaign_ids},
             "adGroupIdFilter": {"include": ad_group_ids},
@@ -525,20 +557,22 @@ class AmazonAdsAPIConnector:
 
     def create_keywords(
         self,
-        keywords: list,
+        keywords: list | dict,
     ) -> dict:
         """
         Method to create keywords.
 
         Args:
-            keywords (list): The keywords to be created.
+            keywords (list | dict): The keywords to be created.
             For more information on the structure of the keywords, see
             https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Keywords/operation/CreateSponsoredProductsKeywords
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/keywords"
+        keywords = self._to_list(keywords)
+
+        url = f"{self.base_url}/sp/keywords"
         payload = {
             "keywords": keywords,
         }
@@ -552,20 +586,22 @@ class AmazonAdsAPIConnector:
 
     def update_keywords(
         self,
-        keywords: list,
+        keywords: list | dict,
     ) -> dict:
         """
         Method to update keywords.
 
         Args:
-            keywords (list): The keywords to be updated.
+            keywords (list | dict): The keywords to be updated.
             For more information on the structure of the keywords, see
             https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Keywords/operation/UpdateSponsoredProductsKeywords
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/keywords"
+        keywords = self._to_list(keywords)
+
+        url = f"{self.base_url}/sp/keywords"
         payload = {
             "keywords": keywords,
         }
@@ -579,18 +615,20 @@ class AmazonAdsAPIConnector:
 
     def delete_keywords(
         self,
-        keyword_ids: list,
+        keyword_ids: list | str,
     ) -> dict:
         """
         Method to delete keywords.
 
         Args:
-            keyword_ids (list): The ids of the keywords to be deleted.
+            keyword_ids (list | str): The ids of the keywords to be deleted.
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/keywords/delete"
+        keyword_ids = self._to_list(keyword_ids)
+
+        url = f"{self.base_url}/sp/keywords/delete"
         payload = {
             "keywordIdFilter": {
                 "include": keyword_ids,
@@ -606,28 +644,27 @@ class AmazonAdsAPIConnector:
 
     def list_negative_keywords(
         self,
-        campaign_ids: list = [],
-        ad_group_ids: list = [],
-        states=[
-            "ENABLED",
-            "PAUSED",
-            "ARCHIVED",
-        ],
-        include_extended_data_fields=False,
+        campaign_ids: list | str = [],
+        ad_group_ids: list | str = [],
+        states: list[StateValue] = ["ENABLED", "PAUSED", "ARCHIVED"],
+        include_extended_data_fields: bool = False,
     ) -> list:
         """
         Method to list negative keywords.
 
         Args:
-            campaign_ids (list, optional): The ids of the campaigns the negative keywords belong to. Defaults to [].
-            ad_group_ids (list, optional): The ids of the ad groups the negative keywords belong to. Defaults to [].
+            campaign_ids (list | str, optional): The ids of the campaigns the negative keywords belong to. Defaults to [].
+            ad_group_ids (list | str, optional): The ids of the ad groups the negative keywords belong to. Defaults to [].
             states (list, optional): The states of the negative keywords to be listed. Defaults to ["ENABLED", "PAUSED", "ARCHIVED"].
             include_extended_data_fields (bool, optional): Whether to include extended data fields. Defaults to False.
 
         Returns:
             list: The list of negative keywords.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/negativeKeywords/list"
+        campaign_ids = self._to_list(campaign_ids)
+        ad_group_ids = self._to_list(ad_group_ids)
+
+        url = f"{self.base_url}/sp/negativeKeywords/list"
         payload = {
             "campaignIdFilter": {"include": campaign_ids},
             "adGroupIdFilter": {"include": ad_group_ids},
@@ -639,20 +676,22 @@ class AmazonAdsAPIConnector:
 
     def create_negative_keywords(
         self,
-        negative_keywords: list,
+        negative_keywords: list | dict,
     ) -> dict:
         """
         Method to create negative keywords.
 
         Args:
-            negative_keywords (list): The negative keywords to be created.
+            negative_keywords (list | dict): The negative keywords to be created.
             For more information on the structure of the negative keywords, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/NegativeKeywords/operation/CreateSponsoredProductsNegativeKeywords
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Negative-keywords/operation/CreateSponsoredProductsNegativeKeywords
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/negativeKeywords"
+        negative_keywords = self._to_list(negative_keywords)
+
+        url = f"{self.base_url}/sp/negativeKeywords"
         payload = {
             "negativeKeywords": negative_keywords,
         }
@@ -666,20 +705,22 @@ class AmazonAdsAPIConnector:
 
     def update_negative_keywords(
         self,
-        negative_keywords: list,
+        negative_keywords: list | dict,
     ) -> dict:
         """
         Method to update negative keywords.
 
         Args:
-            negative_keywords (list): The negative keywords to be updated.
+            negative_keywords (list | dict): The negative keywords to be updated.
             For more information on the structure of the negative keywords, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/NegativeKeywords/operation/UpdateSponsoredProductsNegativeKeywords
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Negative-keywords/operation/UpdateSponsoredProductsNegativeKeywords
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/negativeKeywords"
+        negative_keywords = self._to_list(negative_keywords)
+
+        url = f"{self.base_url}/sp/negativeKeywords"
         payload = {
             "negativeKeywords": negative_keywords,
         }
@@ -693,20 +734,22 @@ class AmazonAdsAPIConnector:
 
     def delete_negative_keywords(
         self,
-        negative_keyword_ids: list,
+        negative_keyword_ids: list | str,
     ) -> dict:
         """
         Method to delete negative keywords.
 
         Args:
-            negative_keyword_ids (list): The ids of the negative keywords to be deleted.
+            negative_keyword_ids (list | str): The ids of the negative keywords to be deleted.
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/negativeKeywords/delete"
+        negative_keyword_ids = self._to_list(negative_keyword_ids)
+
+        url = f"{self.base_url}/sp/negativeKeywords/delete"
         payload = {
-            "keywordIdFilter": {
+            "negativeKeywordIdFilter": {
                 "include": negative_keyword_ids,
             }
         }
@@ -718,30 +761,144 @@ class AmazonAdsAPIConnector:
             payload,
         )
 
+    def list_campaign_negative_keywords(
+        self,
+        campaign_ids: list | str = [],
+        states: list[StateValue] = ["ENABLED", "PAUSED", "ARCHIVED"],
+        include_extended_data_fields: bool = False,
+    ) -> list:
+        """
+        Method to list campaign negative keywords.
+
+        Args:
+            campaign_ids (list | str, optional): The ids of the campaigns the campaign negative keywords belong to. Defaults to [].
+            states (list, optional): The states of the campaign negative keywords to be listed. Defaults to ["ENABLED", "PAUSED", "ARCHIVED"].
+            include_extended_data_fields (bool, optional): Whether to include extended data fields. Defaults to False.
+
+        Returns:
+            list: The list of campaign negative keywords.
+        """
+        campaign_ids = self._to_list(campaign_ids)
+
+        url = f"{self.base_url}/sp/campaignNegativeKeywords/list"
+        payload = {
+            "campaignIdFilter": {"include": campaign_ids},
+            "stateFilter": {"include": states},
+            "includeExtendedDataFields": include_extended_data_fields,
+        }
+        headers = self._get_headers("application/vnd.spCampaignNegativeKeyword.v3+json")
+        return self._paginate("POST", url, headers, payload, "campaignNegativeKeywords")
+
+    def create_campaign_negative_keywords(
+        self,
+        negative_keywords: list | dict,
+    ) -> dict:
+        """
+        Method to create campaign negative keywords.
+
+        Args:
+            negative_keywords (list | dict): The campaign negative keywords to be created.
+            For more information on the structure of the negative keywords, see
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Campaign-negative-keywords/operation/CreateSponsoredProductsCampaignNegativeKeywords
+
+        Returns:
+            dict: The response from the API.
+        """
+        negative_keywords = self._to_list(negative_keywords)
+
+        url = f"{self.base_url}/sp/campaignNegativeKeywords"
+        payload = {
+            "campaignNegativeKeywords": negative_keywords,
+        }
+        headers = self._get_headers("application/vnd.spCampaignNegativeKeyword.v3+json")
+        return self._request_api(
+            "POST",
+            url,
+            headers,
+            payload,
+        )
+
+    def update_campaign_negative_keywords(
+        self,
+        negative_keywords: list | dict,
+    ) -> dict:
+        """
+        Method to update campaign negative keywords.
+
+        Args:
+            negative_keywords (list | dict): The campaign negative keywords to be updated.
+            For more information on the structure of the negative keywords, see
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Campaign-negative-keywords/operation/UpdateSponsoredProductsCampaignNegativeKeywords
+
+        Returns:
+            dict: The response from the API.
+        """
+        negative_keywords = self._to_list(negative_keywords)
+
+        url = f"{self.base_url}/sp/campaignNegativeKeywords"
+        payload = {
+            "campaignNegativeKeywords": negative_keywords,
+        }
+        headers = self._get_headers("application/vnd.spCampaignNegativeKeyword.v3+json")
+        return self._request_api(
+            "PUT",
+            url,
+            headers,
+            payload,
+        )
+
+    def delete_campaign_negative_keywords(
+        self,
+        negative_keyword_ids: list | str,
+    ) -> dict:
+        """
+        Method to delete campaign negative keywords.
+
+        Args:
+            negative_keyword_ids (list | str): The ids of the campaign negative keywords to be deleted.
+
+        Returns:
+            dict: The response from the API.
+        """
+        negative_keyword_ids = self._to_list(negative_keyword_ids)
+
+        url = f"{self.base_url}/sp/campaignNegativeKeywords/delete"
+        payload = {
+            "campaignNegativeKeywordIdFilter": {
+                "include": negative_keyword_ids,
+            }
+        }
+        headers = self._get_headers("application/vnd.spCampaignNegativeKeyword.v3+json")
+        return self._request_api(
+            "POST",
+            url,
+            headers,
+            payload,
+        )
+
     def list_targeting_clauses(
         self,
-        campaign_ids: list = [],
-        ad_group_ids: list = [],
-        states=[
-            "ENABLED",
-            "PAUSED",
-            "ARCHIVED",
-        ],
-        include_extended_data_fields=False,
+        campaign_ids: list | str = [],
+        ad_group_ids: list | str = [],
+        states: list[StateValue] = ["ENABLED", "PAUSED", "ARCHIVED"],
+        include_extended_data_fields: bool = False,
     ) -> list:
         """
         Method to list targeting clauses.
 
         Args:
-            campaign_ids (list, optional): The ids of the campaigns the targeting clauses belong to. Defaults to [].
-            ad_group_ids (list, optional): The ids of the ad groups the targeting clauses belong to. Defaults to [].
+            campaign_ids (list | str, optional): The ids of the campaigns the targeting clauses belong to. Defaults to [].
+            ad_group_ids (list | str, optional): The ids of the ad groups the targeting clauses belong to. Defaults to [].
             states (list, optional): The states of the targeting clauses to be listed. Defaults to ["ENABLED", "PAUSED", "ARCHIVED"].
             include_extended_data_fields (bool, optional): Whether to include extended data fields. Defaults to False.
 
         Returns:
             list: The list of targeting clauses.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/targets/list"
+        campaign_ids = self._to_list(campaign_ids)
+        ad_group_ids = self._to_list(ad_group_ids)
+
+        url = f"{self.base_url}/sp/targets/list"
         payload = {
             "campaignIdFilter": {"include": campaign_ids},
             "adGroupIdFilter": {"include": ad_group_ids},
@@ -753,20 +910,22 @@ class AmazonAdsAPIConnector:
 
     def create_targeting_clauses(
         self,
-        targeting_clauses: list,
+        targeting_clauses: list | dict,
     ) -> dict:
         """
         Method to create targeting clauses.
 
         Args:
-            targeting_clauses (list): The targeting clauses to be created.
+            targeting_clauses (list | dict): The targeting clauses to be created.
             For more information on the structure of the targeting clauses, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/TargetingClauses/operation/CreateSponsoredProductsTargetingClauses
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Targeting-clauses/operation/CreateSponsoredProductsTargetingClauses
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/targets"
+        targeting_clauses = self._to_list(targeting_clauses)
+
+        url = f"{self.base_url}/sp/targets"
         payload = {
             "targetingClauses": targeting_clauses,
         }
@@ -780,20 +939,22 @@ class AmazonAdsAPIConnector:
 
     def update_targeting_clauses(
         self,
-        targeting_clauses: list,
+        targeting_clauses: list | dict,
     ) -> dict:
         """
         Method to update targeting clauses.
 
         Args:
-            targeting_clauses (list): The targeting clauses to be updated.
+            targeting_clauses (list | dict): The targeting clauses to be updated.
             For more information on the structure of the targeting clauses, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/CampaignNegativeTargetingClauses/operation/UpdateSponsoredProductsCampaignNegativeTargetingClauses
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Targeting-clauses/operation/UpdateSponsoredProductsTargetingClauses
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/targets"
+        targeting_clauses = self._to_list(targeting_clauses)
+
+        url = f"{self.base_url}/sp/targets"
         payload = {
             "targetingClauses": targeting_clauses,
         }
@@ -807,18 +968,20 @@ class AmazonAdsAPIConnector:
 
     def delete_targeting_clauses(
         self,
-        targeting_clause_ids: list,
+        targeting_clause_ids: list | str,
     ) -> dict:
         """
         Method to delete targeting clauses.
 
         Args:
-            targeting_clause_ids (list): The ids of the targeting clauses to be deleted.
+            targeting_clause_ids (list | str): The ids of the targeting clauses to be deleted.
 
         Returns:
             dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/targets/delete"
+        targeting_clause_ids = self._to_list(targeting_clause_ids)
+
+        url = f"{self.base_url}/sp/targets/delete"
         payload = {
             "targetIdFilter": {
                 "include": targeting_clause_ids,
@@ -836,7 +999,7 @@ class AmazonAdsAPIConnector:
         self,
         campaign_id: str,
         ad_group_id: str,
-        targets,
+        targets: list,
     ) -> dict:
         """
         Method to get keyword recommendations.
@@ -846,20 +1009,18 @@ class AmazonAdsAPIConnector:
             ad_group_id (str): The id of the ad group.
             targets (list): The targets for which to get keyword recommendations.
             For more information on the structure of the targets, see
-            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Keyword-Recommendations/operation/getRankedKeywordRecommendation
+            https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Keyword-Targets/operation/getRankedKeywordRecommendation
 
         Returns:
             dict: The response from the API.
         """
-        url = (
-            "https://advertising-api-eu.amazon.com/sp/targets/keywords/recommendations"
-        )
+        url = f"{self.base_url}/sp/targets/keywords/recommendations"
         payload = {
             "recommendationType": "KEYWORDS_FOR_ADGROUP",
             "campaignId": campaign_id,
             "adGroupId": ad_group_id,
             "targets": targets,
-            "maxRecommendations": 0,
+            "maxRecommendations": 0,  # Set it to 0 if you only want to rank user-defined keywords
         }
         headers = self._get_headers("application/vnd.spkeywordsrecommendation.v4+json")
         return self._request_api(
@@ -872,7 +1033,7 @@ class AmazonAdsAPIConnector:
     def get_bid_recommendations_for_ad_groups(
         self,
         campaign_id: str,
-        ad_group_ids: list,
+        ad_group_id: str,
         targeting_expressions: list = [
             {"type": "CLOSE_MATCH"},
             {"type": "LOOSE_MATCH"},
@@ -883,20 +1044,24 @@ class AmazonAdsAPIConnector:
         """
         Method to get bid recommendations for ad groups. It supports keyword, auto and product targets.
         The targeting expressions of the method default to recommendations for auto campaigns.
+        NOTE: Despite the plural in its name (taken from the API documentation), the method handles one ad group per call.
 
         Args:
             campaign_id (str): The id of the campaign.
-            ad_group_ids (list): The ids of the ad groups.
+            ad_group_id (str): The id of the ad group.
             targeting_expressions (list, optional): The targeting expressions for which to get bid recommendations. Defaults to [{"type": "CLOSE_MATCH"}, {"type": "LOOSE_MATCH"}, {"type": "SUBSTITUTES"}, {"type": "COMPLEMENTS"}].
             For more information on the structure of the targeting expressions, see
             https://advertising.amazon.com/API/docs/en-us/sponsored-products/3-0/openapi/prod#tag/Theme-based-bid-recommendations/operation/GetThemeBasedBidRecommendationForAdGroup_v1
+
+        Returns:
+            dict: The response from the API.
         """
-        url = "https://advertising-api-eu.amazon.com/sp/targets/bid/recommendations"
+        url = f"{self.base_url}/sp/targets/bid/recommendations"
         payload = {
             "targetingExpressions": targeting_expressions,
             "campaignId": campaign_id,
             "recommendationType": "BIDS_FOR_EXISTING_AD_GROUP",
-            "adGroupId": ad_group_ids,
+            "adGroupId": ad_group_id,
         }
         headers = self._get_headers(
             "application/vnd.spthemebasedbidrecommendation.v4+json"
@@ -925,7 +1090,7 @@ class AmazonAdsAPIConnector:
         Returns:
             dict: The response from the API. It contains the report id.
         """
-        url = "https://advertising-api-eu.amazon.com/reporting/reports"
+        url = f"{self.base_url}/reporting/reports"
         payload = {
             "name": "Report",
             "startDate": report.start_date,
@@ -960,11 +1125,22 @@ class AmazonAdsAPIConnector:
         Returns:
             dict: The report.
         """
-        url = f"https://advertising-api-eu.amazon.com/reporting/reports/{report_request['reportId']}"
+        url = f"{self.base_url}/reporting/reports/{report_request['reportId']}"
         headers = self._get_headers("application/vnd.advertisingReport+json")
-        while True:
-            response = json.loads(requests.request("GET", url, headers=headers).text)
-            if response["status"] == "COMPLETED":
-                report = requests.request("GET", response["url"]).content
-                return json.loads(gzip.decompress(report))
+        status = "PENDING"
+        while status in ["PENDING", "PROCESSING"]:
+            res = httpx.request("GET", url, headers=headers)
+            if res.status_code == 401:
+                self.refresh_access_token()
+                headers = self._get_headers(headers["Content-Type"])
+                res = httpx.request("GET", url, headers=headers)
+            if res.status_code != 200:
+                raise Exception(res.text)
+            response = res.json()
+            status = response["status"]
+            if status == "COMPLETED":
+                download = httpx.request("GET", response["url"])
+                download.raise_for_status()
+                return json.loads(gzip.decompress(download.content))
             sleep(5)
+        raise Exception(f"Unexpected report status: {status}")
