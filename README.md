@@ -119,13 +119,13 @@ If you need to list the profiles associated with your Amazon Advertising API cre
 
 ```python
 from amazon_ads_api_connector.list_my_profiles import list_my_profiles
-from amazon_ads_api_connector.amazon_regions import Region
+from amazon_ads_api_connector import Region
 
 my_profiles = list_my_profiles(
     {
-        "refresh_token": AMZ_REFRESH_TOKEN,
-        "client_id": AMZ_CLIENT_ID,
-        "client_secret": AMZ_CLIENT_SECRET,
+        "refresh_token": "your_refresh_token",
+        "client_id": "your_client_id",
+        "client_secret": "your_client_secret",
     },
     Region.EU,
 )
