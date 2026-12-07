@@ -5,7 +5,7 @@ from typing import Literal
 
 import httpx
 
-from .amazon_reports import Report
+from .reports import Report
 from .amazon_regions import Region
 
 

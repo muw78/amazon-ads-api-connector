@@ -1,4 +1,4 @@
-from .amazon_reports import (
+from .reports import (
     Report,
     CampaignsReport,
     TargetingReport,

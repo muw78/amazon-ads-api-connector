@@ -104,7 +104,7 @@ For more information about the report types, please visit the [official document
 To request a report you need to pass an instance of one of these classes to the `create_report` method of the `AmazonAdsAPIConnector` class. To customize the report, change the properties of the class instance before passing it to the `create_report` method.
 
 ```python
-from amazon_ads_api_connector import SearchTermReport
+from amazon_ads_api_connector.reports import SearchTermReport
 
 report_configuration = SearchTermReport("2023-10-01", "2023-10-07")
 
