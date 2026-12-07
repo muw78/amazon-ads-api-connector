@@ -1,7 +1,6 @@
 import json
 import gzip
 
-from time import sleep
 from typing import Literal
 
 import httpx
@@ -1123,24 +1122,25 @@ class AmazonAdsAPIConnector:
             report_request (dict): The report request containing the report id.
 
         Returns:
-            dict: The report.
+            dict: The report status and data. Data is None until the report is
+                completed.
         """
         url = f"{self.base_url}/reporting/reports/{report_request['reportId']}"
         headers = self._get_headers("application/vnd.advertisingReport+json")
-        status = "PENDING"
-        while status in ["PENDING", "PROCESSING"]:
+        res = httpx.request("GET", url, headers=headers)
+        if res.status_code == 401:
+            self.refresh_access_token()
+            headers = self._get_headers(headers["Content-Type"])
             res = httpx.request("GET", url, headers=headers)
-            if res.status_code == 401:
-                self.refresh_access_token()
-                headers = self._get_headers(headers["Content-Type"])
-                res = httpx.request("GET", url, headers=headers)
-            if res.status_code != 200:
-                raise Exception(res.text)
-            response = res.json()
-            status = response["status"]
-            if status == "COMPLETED":
-                download = httpx.request("GET", response["url"])
-                download.raise_for_status()
-                return json.loads(gzip.decompress(download.content))
-            sleep(5)
-        raise Exception(f"Unexpected report status: {status}")
+        if res.status_code != 200:
+            raise Exception(res.text)
+
+        response = res.json()
+        status = response["status"]
+        data = None
+        if status == "COMPLETED":
+            download = httpx.request("GET", response["url"])
+            download.raise_for_status()
+            data = json.loads(gzip.decompress(download.content))
+
+        return {"status": status, "data": data}

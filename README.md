@@ -109,9 +109,9 @@ from amazon_ads_api_connector import SearchTermReport
 report_configuration = SearchTermReport("2023-10-01", "2023-10-07")
 
 res = api.create_report(report_configuration)
-report = api.get_report(res)
+report_result = api.get_report(res)
 ```
-Please note that report generation is asynchronous. The `create_report` method returns a dictionary containing the report ID. The `get_report` method takes this dictionary as an argument and returns the report once it is completed and available. The completion of a report usually takes a few minutes and can take up to [3 hours](https://advertising.amazon.com/API/docs/en-us/guides/reporting/v3/get-started#checking-report-status).
+Please note that report generation is asynchronous. The `create_report` method returns a dictionary containing the report ID. The `get_report` method takes this dictionary as an argument and returns `{"status": status, "data": data}`. It performs one status check; while the report is pending or processing, `data` is `None`. Call `get_report` again later until `status` is `"COMPLETED"`, at which point `data` contains the decoded report. The completion of a report usually takes a few minutes and can take up to [3 hours](https://advertising.amazon.com/API/docs/en-us/guides/reporting/v3/get-started#checking-report-status).
 
 ### List my profiles
 
