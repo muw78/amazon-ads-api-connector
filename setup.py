@@ -5,7 +5,7 @@ with open("README.md", "r") as f:
 
 setup(
     name="amazon-ads-api-connector",
-    version="0.2.2",
+    version="0.2.3",
     packages=find_packages(),
     python_requires=">=3.10",
     install_requires=[
@@ -19,4 +19,4 @@ setup(
 
 # pip install setuptools wheel twine
 # python setup.py sdist bdist_wheel
-# twine upload dist/amazon_ads_api_connector-0.2.2*
+# twine upload dist/amazon_ads_api_connector-0.2.3*

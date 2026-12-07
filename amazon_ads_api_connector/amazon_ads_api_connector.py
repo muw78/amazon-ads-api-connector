@@ -8,7 +8,6 @@ import httpx
 from .reports import Report
 from .amazon_regions import Region
 
-
 StateValue = Literal["ENABLED", "PAUSED", "ARCHIVED"]
 MatchTypeValue = Literal["BROAD", "EXACT", "OTHER", "PHRASE"]
 
@@ -1113,19 +1112,24 @@ class AmazonAdsAPIConnector:
 
     def get_report(
         self,
-        report_request: dict,
+        report_request: dict | str,
     ) -> dict:
         """
         Method to retrieve a report.
 
         Args:
-            report_request (dict): The report request containing the report id.
+            report_request (dict | str): The report request containing the
+                report id, or the report id itself.
 
         Returns:
             dict: The report status and data. Data is None until the report is
                 completed.
         """
-        url = f"{self.base_url}/reporting/reports/{report_request['reportId']}"
+        if isinstance(report_request, dict):
+            report_id = report_request["reportId"]
+        else:
+            report_id = report_request
+        url = f"{self.base_url}/reporting/reports/{report_id}"
         headers = self._get_headers("application/vnd.advertisingReport+json")
         res = httpx.request("GET", url, headers=headers)
         if res.status_code == 401:
